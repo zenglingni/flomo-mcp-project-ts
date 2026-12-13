@@ -1,0 +1,28 @@
+{
+  "name": "flomo-mcp",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    
+    "start:sdk": "node build/src/mcp-sdk-server.js",
+    "start:raw": "node build/src/mcp-raw-server.js",
+    
+    "client:sdk": "node build/src/mcp-sdk-client.js",
+    "client:raw": "node build/src/mcp-raw-client.js",
+    
+    "test": "vitest run",
+    "test:e2e": "vitest run test/client.e2e.test.ts",
+    "test:trace": "node build/test/check_trace.js test/trace.jsonl"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^0.6.0",
+    "dotenv": "^16.4.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "nock": "^13.5.4",
+    "typescript": "^5.8.0",
+    "vitest": "^2.1.9"
+  }
+}
