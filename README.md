@@ -118,14 +118,189 @@ flomo-mcp-project-ts/
 
 ---
 
-### 🎁 最后一步：替换仓库链接
+测试结果：
+((.venv) ) (base) zengzini@zengzinideMacBook-Air flomo-mcp-project-ts % npm run test:trace
 
-记得把上面 `README.md` 里的 `你的用户名` 替换成你真实的 GitHub ID，然后再推送一次：
+> flomo-mcp@1.0.0 test:trace
+> node build/test/check_trace.js test/trace.jsonl
 
-```bash
-git add README.md
-git commit -m "docs: comprehensive README"
-git push origin main
-```
+✅ **PASS：协议校验全部通过**
+((.venv) ) (base) zengzini@zengzinideMacBook-Air flomo-mcp-project-ts % npm test          
 
-至此，你的 Github 仓库已经无懈可击。拿着它，去各大厂拿属于你的 Offer 吧！有任何问题，随时发给我！
+> flomo-mcp@1.0.0 test
+> vitest run
+
+
+ RUN  v2.1.9 /Users/zengzini/mcp/flomo-mcp-project-ts
+
+ ✓ test/client.e2e.test.ts (1)
+ ✓ test/flomo.service.test.ts (9)
+ ✓ test/mcp.controller.test.ts (4)
+
+ Test Files  3 passed (3)
+      Tests  14 passed (14)
+   Start at  20:12:53
+   Duration  252ms (transform 64ms, setup 0ms, collect 80ms, tests 74ms, environment 0ms, prepare 114ms)
+
+((.venv) ) (base) zengzini@zengzinideMacBook-Air flomo-mcp-project-ts % npm run client:sdk
+
+> flomo-mcp@1.0.0 client:sdk
+> node build/src/mcp-sdk-client.js
+
+✅ MCP Client connected
+
+📋 Available tools:
+- write_note: Write note
+- search_note: Search notes
+- read_note: Read note
+- delete_note: Delete note
+
+🔧 call write_note
+✅ write result: {
+  content: [
+    {
+      type: 'text',
+      text: 'Write success: {"success":true,"message":"笔记提交到flomo成功","rawResponse":"{\\"code\\":0,\\"message\\":\\"\\\\u5df2\\\\u8bb0\\\\u5f55\\",\\"memo\\":{\\"creator_id\\":3026241,\\"source\\":\\"incoming_webhook\\",\\"memo_from\\":\\"api\\",\\"content\\":\\"<p>TS flomo-mcp test note\\\\uff0c\\\\u4ece.env\\\\u8bfb\\\\u53d6\\\\u914d\\\\u7f6e #MCP #dotenv<\\\\/p>\\",\\"tags\\":[\\"MCP\\",\\"dotenv\\"],\\"updated_at\\":\\"2026-12-13 20:13:00\\",\\"created_at\\":\\"2026-12-13 20:13:00\\",\\"linked_memos\\":[],\\"linked_count\\":0,\\"slug\\":\\"MjcwMTE5MjA1\\"}}"}'
+    }
+  ]
+}
+callTool返回: {"content":[{"type":"text","text":"Write success: {\"success\":true,\"message\":\"笔记提交到flomo成功\",\"rawResponse\":\"{\\\"code\\\":0,\\\"message\\\":\\\"\\\\u5df2\\\\u8bb0\\\\u5f55\\\",\\\"memo\\\":{\\\"creator_id\\\":3026241,\\\"source\\\":\\\"incoming_webhook\\\",\\\"memo_from\\\":\\\"api\\\",\\\"content\\\":\\\"<p>TS flomo-mcp test note\\\\uff0c\\\\u4ece.env\\\\u8bfb\\\\u53d6\\\\u914d\\\\u7f6e #MCP #dotenv<\\\\/p>\\\",\\\"tags\\\":[\\\"MCP\\\",\\\"dotenv\\\"],\\\"updated_at\\\":\\\"2026-12-13 20:13:00\\\",\\\"created_at\\\":\\\"2026-12-13 20:13:00\\\",\\\"linked_memos\\\":[],\\\"linked_count\\\":0,\\\"slug\\\":\\\"MjcwMTE5MjA1\\\"}}\"}"}]}
+callTool返回1: {
+  "content": [
+    {
+      "type": "text",
+      "text": "Write success: {\"success\":true,\"message\":\"笔记提交到flomo成功\",\"rawResponse\":\"{\\\"code\\\":0,\\\"message\\\":\\\"\\\\u5df2\\\\u8bb0\\\\u5f55\\\",\\\"memo\\\":{\\\"creator_id\\\":3026241,\\\"source\\\":\\\"incoming_webhook\\\",\\\"memo_from\\\":\\\"api\\\",\\\"content\\\":\\\"<p>TS flomo-mcp test note\\\\uff0c\\\\u4ece.env\\\\u8bfb\\\\u53d6\\\\u914d\\\\u7f6e #MCP #dotenv<\\\\/p>\\\",\\\"tags\\\":[\\\"MCP\\\",\\\"dotenv\\\"],\\\"updated_at\\\":\\\"2026-12-13 20:13:00\\\",\\\"created_at\\\":\\\"2026-12-13 20:13:00\\\",\\\"linked_memos\\\":[],\\\"linked_count\\\":0,\\\"slug\\\":\\\"MjcwMTE5MjA1\\\"}}\"}"
+    }
+  ]
+}
+
+🔧 call search_note
+✅ search result: { content: [ { type: 'text', text: 'Found 1 notes.' } ] }
+
+🔌 transport closed
+((.venv) ) (base) zengzini@zengzinideMacBook-Air flomo-mcp-project-ts % npm run client:raw
+
+> flomo-mcp@1.0.0 client:raw
+> node build/src/mcp-raw-client.js
+
+===== 1. initialize 握手阶段 =====
+
+【→ 发送报文】 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"0.1.0","capabilities":{},"clientInfo":{"name":"raw-client","version":"1.0.0"}}}
+✅ Raw MCP Server 已启动，正在监听 Stdio...
+
+【← 收到服务端原始报文】 {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"0.1.0","capabilities":{"tools":{}},"serverInfo":{"name":"raw-flomo-mcp","version":"1.0.0"}}}
+
+【← 收到服务端格式化报文】 {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "protocolVersion": "0.1.0",
+    "capabilities": {
+      "tools": {}
+    },
+    "serverInfo": {
+      "name": "raw-flomo-mcp",
+      "version": "1.0.0"
+    }
+  }
+}
+    message id： 1
+
+===== 2. tools/list 获取工具列表 =====
+
+【→ 发送报文】 {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+
+【← 收到服务端原始报文】 {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"write_note","description":"Write note to flomo","inputSchema":{"type":"object","properties":{"content":{"type":"string"}},"required":["content"]}},{"name":"search_note","description":"Search notes","inputSchema":{"type":"object","properties":{"keyword":{"type":"string"}},"required":["keyword"]}},{"name":"read_note","description":"Read note","inputSchema":{"type":"object","properties":{"id":{"type":"number"}},"required":["id"]}},{"name":"delete_note","description":"Delete note","inputSchema":{"type":"object","properties":{"id":{"type":"number"}},"required":["id"]}}]}}
+
+【← 收到服务端格式化报文】 {
+  "jsonrpc": "2.0",
+  "id": 2,
+  "result": {
+    "tools": [
+      {
+        "name": "write_note",
+        "description": "Write note to flomo",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "content": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "content"
+          ]
+        }
+      },
+      {
+        "name": "search_note",
+        "description": "Search notes",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "keyword": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "keyword"
+          ]
+        }
+      },
+      {
+        "name": "read_note",
+        "description": "Read note",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        }
+      },
+      {
+        "name": "delete_note",
+        "description": "Delete note",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        }
+      }
+    ]
+  }
+}
+    message id： 2
+
+===== 3. tools/call 调用工具 =====
+
+【→ 发送报文】 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_note","arguments":{"keyword":"MCP"}}}
+
+【← 收到服务端原始报文】 {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"Found 1 notes."}]}}
+
+【← 收到服务端格式化报文】 {
+  "jsonrpc": "2.0",
+  "id": 3,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "Found 1 notes."
+      }
+    ]
+  }
+}
+    message id： 3
+
+🛑 MCP 服务子进程退出，代码: 0
+((.venv) ) (base) zengzini@zengzinideMacBook-Air flomo-mcp-project-ts % vi README.md
