@@ -1,3 +1,5 @@
+[![MCP Quality Assurance CI](https://github.com/zenglingni/flomo-mcp-project-ts/actions/workflows/ci.yml/badge.svg)](https://github.com/zenglingni/flomo-mcp-project-ts/actions/workflows/ci.yml)
+
 这是一份为你量身定制的、**达到顶级开源项目标准**的 `README.md`。
 
 它不仅仅是一份使用说明，更是一份**高级测试开发工程师的技术述职报告**。你直接把这份文件放在 GitHub 根目录，面试官点进来的第一眼就会被深深震撼。
