@@ -54,6 +54,10 @@ beforeEach(() => {
   FlomoClient.resetMockDatabase(SEED_NOTES);
 });
 
+/**
+ * 守护双端点的 HTTP 契约：响应媒体类型、无状态响应头、按需进度、工具拆分、
+ * * 错误码语义，以及与 stdio 版 Schema 的逐字段一致性。
+ */
 describe("Streamable HTTP 集成", () => {
   // ==========================================================================
   // 1. 静态契约：工具拆分且 Schema 与 stdio 版一致

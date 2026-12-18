@@ -42,6 +42,9 @@ function fakeResponse(options: {
   } as unknown as Response;
 }
 
+/**
+ * 守护 Service 层：真实写入契约、Mock 分支边界、真删除语义、类级共享库。
+ */
 describe("FlomoClient（Service 层）", () => {
   // 内存库是类级共享的：每个用例前必须还原，否则"上一条删了数据"会污染下一条
   beforeEach(() => {
@@ -57,6 +60,9 @@ describe("FlomoClient（Service 层）", () => {
   // ==========================================================================
   // writeNote：Mock 分支 + 真实 HTTP 分支
   // ==========================================================================
+  /**
+   * 写入：入参边界、Mock 短路、真实 HTTP 契约（方法 / 头 / 体）、非 2xx 与网络异常。
+   */
   describe("writeNote", () => {
     it("✅ Mock 分支：地址含 mock.test 时直接返回成功，不发请求", async () => {
       const fetchSpy = vi.fn();
@@ -146,6 +152,9 @@ describe("FlomoClient（Service 层）", () => {
   // ==========================================================================
   // searchNote：命中 / 未命中 / 空关键词
   // ==========================================================================
+  /**
+   * 检索：正文与标签双向命中、0 命中形态（空数组而非 undefined）、返回副本不可反改库。
+   */
   describe("searchNote", () => {
     it("✅ 正文命中：关键词 MCP 命中 id=1", async () => {
       const client = new FlomoClient(MOCK_URL);
@@ -192,6 +201,9 @@ describe("FlomoClient（Service 层）", () => {
   // ==========================================================================
   // readNote / deleteNote：正常路径与边界
   // ==========================================================================
+  /**
+   * 读取：正常命中、ID 不存在、id=0 视为未传（三种语义不能混）。
+   */
   describe("readNote", () => {
     it("✅ 正常读取：id=1 的正文包含 MCP", async () => {
       const client = new FlomoClient(MOCK_URL);
@@ -216,6 +228,9 @@ describe("FlomoClient（Service 层）", () => {
     });
   });
 
+  /**
+   * 删除：真删除、删除后检索同步减少、权限拦截、不存在与 id=0 的区分。
+   */
   describe("deleteNote", () => {
     it("✅ 删除成功后确实从内存库移除", async () => {
       const client = new FlomoClient(MOCK_URL);
@@ -257,6 +272,9 @@ describe("FlomoClient（Service 层）", () => {
   // ==========================================================================
   // 类级共享内存库（Python 版用类属性实现的关键契约）
   // ==========================================================================
+  /**
+   * 共享库：跨实例可见、快照为独立副本、支持注入数据集（测试隔离与样本生成的前提）。
+   */
   describe("类级共享内存库", () => {
     it("✅ 两个实例共享同一份数据（写→搜→删能串起来）", async () => {
       const writer = new FlomoClient(MOCK_URL);

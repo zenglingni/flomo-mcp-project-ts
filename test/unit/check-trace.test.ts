@@ -75,6 +75,10 @@ const VALID_SESSION: TraceRecord[] = [
   },
 ];
 
+/**
+ * 守护校验器自身：合法会话必须放行，五类坏 trace 必须逐类拦下。
+ * * 门禁工具如果自己漏判，CI 就会"假绿"，比没有门禁更危险。
+ */
 describe("check_trace（协议状态机校验器）", () => {
   it("✅ 合法会话通过校验", async () => {
     expect(await validateTrace(writeTrace(VALID_SESSION))).toBe(true);

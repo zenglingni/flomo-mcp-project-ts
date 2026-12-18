@@ -18,6 +18,10 @@ import {
   readServerConfig,
 } from "../../src/config.js";
 
+/**
+ * 守护命令行解析：两种写法、空开关、裸参数都不能产生歧义，
+ * * 否则部署时会表现为"参数传了但没生效"。
+ */
 describe("parseArgv", () => {
   it("✅ 支持 --key=value 形式", () => {
     expect(parseArgv(["--port=9000", "--api-url=https://mock.test"])).toEqual({
@@ -49,6 +53,10 @@ describe("parseArgv", () => {
   });
 });
 
+/**
+ * 守护配置优先级与取值边界：命令行 > 环境变量 > 默认值；
+ * * 非法端口必须在装配阶段失败，而不是等到 listen 时才炸。
+ */
 describe("readServerConfig", () => {
   it("✅ 无参数 / 无环境变量时使用默认值", () => {
     const config = readServerConfig([], {});

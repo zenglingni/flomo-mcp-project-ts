@@ -30,6 +30,10 @@ afterEach(() => {
   FlomoClient.resetMockDatabase(SEED_NOTES);
 });
 
+/**
+ * 守护启动函数接线：验证它真的把 Server 接到了传入的传输层上，
+ * * 而不是"new 了对象但没 connect"这种只有跑起来才会暴露的问题。
+ */
 describe("startStdioServer（SDK 版启动函数）", () => {
   /**
    * 用注入的内存传输启动服务，并返回一个已握手的客户端。
@@ -94,6 +98,9 @@ describe("startStdioServer（SDK 版启动函数）", () => {
   });
 });
 
+/**
+ * 守护原生服务端的读取/回写契约：逐行解析、拆包安全、空行与通知不回包、错误码正确。
+ */
 describe("startRawServer（原生版启动函数）", () => {
   /**
    * 用内存流启动原生服务，返回"输出收集器 + 写一行报文"的能力。

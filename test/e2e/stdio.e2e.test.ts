@@ -24,6 +24,10 @@ const SERVER_CASES: Array<[label: string, entry: string, traceFile: string]> = [
   ["原生 JSON-RPC 服务端", "build/src/mcp-raw-server.js", "test/trace-raw.jsonl"],
 ];
 
+/**
+ * 守护进程级行为：入口能否被正确启动、stdout 是否只承载协议报文、
+ * * 报文拆包与 trace 落盘是否正确 —— 这些在进程内测试里完全不可见。
+ */
 describe.each(SERVER_CASES)("E2E stdio：%s", (_label, serverEntry, traceFile) => {
   it("✅ 握手 + 工具清单 + 完整业务链路 + 协议门禁", async () => {
     const session = await startStdioSession({ serverEntry, traceFile });

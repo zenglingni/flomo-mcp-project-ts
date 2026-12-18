@@ -26,6 +26,10 @@ import {
 /** 走 Mock 分支的地址（不触网）。 */
 const MOCK_URL = "https://mock.test";
 
+/**
+ * 守护契约本身：工具数量、名称、顺序、Schema 类型。
+ * * 这些字段会直接进入模型提示词，任何漂移都会改变模型的调用行为，因此逐字段钉死。
+ */
 describe("工具注册表（tools/list 契约）", () => {
   it("✅ 恰好注册 4 个工具，且顺序与定义一致", () => {
     expect(TOOL_DEFINITIONS.map((tool) => tool.name)).toEqual([
@@ -76,6 +80,10 @@ describe("工具注册表（tools/list 契约）", () => {
   });
 });
 
+/**
+ * 守护唯一 Service 出口：四个工具都必须先过配置校验与地址校验，
+ * * 避免出现"write 报错但 search 静默用空库"这类行为不一致。
+ */
 describe("getClient（统一 Service 出口）", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -102,6 +110,10 @@ describe("getClient（统一 Service 出口）", () => {
   });
 });
 
+/**
+ * 守护分发与错误语义：成功文本格式、参数校验顺序、异常是否被包成 isError、
+ * * 以及进度钩子的调用时序（阶段顺序错了客户端进度条就会倒着走）。
+ */
 describe("executeTool（tools/call 分发）", () => {
   beforeEach(() => {
     // 内存库是类级共享的，删除类断言会改数据，必须每个用例前还原
@@ -296,6 +308,7 @@ describe("executeTool（tools/call 分发）", () => {
 
   it("✅ read/delete 不产生任何进度（一次性语义）", async () => {
     const steps: number[] = [];
+    // 收集所有上报的 progress 值；本用例期望它始终为空
     const reportProgress = (progress: number): void => {
       steps.push(progress);
     };

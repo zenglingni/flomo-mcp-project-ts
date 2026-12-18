@@ -9,12 +9,23 @@
 import * as fs from "node:fs";
 import * as readline from "node:readline";
 
-// 💡 定义 MCP 标准握手时序的状态机枚举
+/**
+ * MCP 标准握手时序状态机。
+ *
+ * 校验器靠它把"散落的报文"还原成一条合法时序：
+ * `INIT` →（收到 initialize 请求）→ `WAIT_INIT_RESP` →（收到响应）→
+ * `WAIT_INITIALIZED_NOTIFY` →（收到 initialized 通知）→ `READY`。
+ * 任何越级跳转（如未握手就 tools/call）都会被判为非法会话。
+ */
 enum McpState {
-  INIT = "INIT",                               // 初始状态
-  WAIT_INIT_RESP = "WAIT_INIT_RESP",           // 已发 initialize，等待响应
-  WAIT_INITIALIZED_NOTIFY = "WAIT_INITIALIZED_NOTIFY", // 已收响应，等待 initialized 通知
-  READY = "READY",                             // 握手完成，可进行业务调用
+  /** 初始状态：尚未收到 initialize 请求 */
+  INIT = "INIT",
+  /** 已收到 initialize，等待对应响应 */
+  WAIT_INIT_RESP = "WAIT_INIT_RESP",
+  /** 已收到 initialize 响应，等待 notifications/initialized 通知 */
+  WAIT_INITIALIZED_NOTIFY = "WAIT_INITIALIZED_NOTIFY",
+  /** 握手完成，允许业务请求（tools/list、tools/call） */
+  READY = "READY",
 }
 
 /**

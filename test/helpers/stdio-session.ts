@@ -150,6 +150,16 @@ export async function startStdioSession(
   });
 
   return {
+    /**
+     * 发送一次请求并等待**同 ID** 的响应。
+     *
+     * 用自增 ID + Map 配对，因此多个请求可以在同一管道内并发（stdio 是并发管道，
+     * 不是串行 RPC）；超时时间与子进程 stderr 一起抛出，便于定位启动失败。
+     *
+     * @param method JSON-RPC 方法名
+     * @param params 方法参数
+     * @returns 对应 ID 的响应报文
+     */
     request(method, params = {}) {
       const id = nextId;
       nextId += 1;
@@ -175,12 +185,28 @@ export async function startStdioSession(
       });
     },
 
+    /**
+     * 发送通知（无 `id`，不等待响应）。
+     *
+     * 典型用途：`notifications/initialized` —— 按 MCP 规范它不能带 id，
+     * 也不能有回包，否则 Trace 门禁会判为通知规范违规。
+     *
+     * @param method 通知方法名
+     */
     notify(method) {
       const payload = { jsonrpc: "2.0", method, params: {} };
       child.stdin.write(`${JSON.stringify(payload)}\n`);
       record("client->server", payload);
     },
 
+    /**
+     * 关闭会话：关 stdin → 等 trace flush → 等子进程退出（3 秒兜底强杀）。
+     *
+     * 顺序不能变：先 flush trace 再读文件，否则会读到半截 JSONL；
+     * 先关 stdin 而不是直接 kill，才能让服务端优雅退出、stderr 完整回传。
+     *
+     * @returns 子进程 stderr（失败排障用）
+     */
     async close() {
       child.stdin.end();
       // 必须等 trace 流真正 flush 到磁盘，否则随后读取会丢包（经典竞态）

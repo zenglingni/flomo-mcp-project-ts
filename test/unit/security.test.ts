@@ -40,6 +40,10 @@ function captureAlerts(): { alerts: SecurityAlert[] } {
   return { alerts };
 }
 
+/**
+ * 守护外发地址防线：只允许 https 与本机回环 http，其余形态必须在**发起请求前**被拒绝，
+ * * 并同时产出结构化告警（告警是事后取证依据，不能只抛错不留痕）。
+ */
 describe("security.validateApiUrl", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -82,6 +86,13 @@ describe("security.validateApiUrl", () => {
   });
 });
 
+/**
+ * 守护子进程环境防线：
+ * - 加载器注入：`LD_*` / `DYLD_*` 系列；
+ * - 解释器注入：`PYTHON*` / `NODE_OPTIONS` 系列；
+ * - 代理改道：`*_PROXY` 系列。
+ * 以上变量必须被剥离；凭据必须消失；PATH 必须收敛到当前运行时目录。
+ */
 describe("security.sanitizeSubprocessEnv", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -160,6 +171,10 @@ describe("security.sanitizeSubprocessEnv", () => {
   });
 });
 
+/**
+ * 守护 .env 加载防线：符号链接与非常规文件不得被当作配置读取；
+ * * 显式环境变量优先于文件（CI 注入不被仓库文件覆盖）。
+ */
 describe("security.loadEnvSafely", () => {
   /** 每个用例独立的临时目录，避免互相污染 */
   let tempDir: string;

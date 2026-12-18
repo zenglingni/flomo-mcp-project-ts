@@ -54,6 +54,10 @@ async function callWithConfig(
   }
 }
 
+/**
+ * 守护装配链路：配置解析结果必须一路传到工具执行处，
+ * * 防止"读到了配置却没用上""优先级写反"这类只在组装时才出现的错误。
+ */
 describe("服务装配集成（config → server → tool）", () => {
   afterEach(() => {
     FlomoClient.resetMockDatabase(SEED_NOTES);

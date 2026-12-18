@@ -44,6 +44,9 @@ async function dispatch(
   return responses;
 }
 
+/**
+ * 守护原生路由：握手、通知、-32601、无 id 丢弃；回包必须符合 JSON-RPC 2.0。
+ */
 describe("原生 JSON-RPC 服务端", () => {
   beforeEach(() => {
     FlomoClient.resetMockDatabase(SEED_NOTES);

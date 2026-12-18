@@ -29,6 +29,10 @@ import { withInMemorySession } from "../helpers/mcp-session.js";
 /** 允许在单个集成用例内完成的超时（并发/多轮调用留足余量）。 */
 const CASE_TIMEOUT_MS = 15_000;
 
+/**
+ * 守护"协议 ↔ 路由 ↔ 服务"的接线：真实 JSON-RPC 帧、并发 ID 配对、跨工具状态一致，
+ * * 以及配置错误 / 参数错误 / 权限错误三类分支的分流方式。
+ */
 describe("MCP 协议集成（InMemoryTransport）", () => {
   beforeEach(() => {
     FlomoClient.resetMockDatabase(SEED_NOTES);
@@ -238,6 +242,10 @@ describe("MCP 协议集成（InMemoryTransport）", () => {
   });
 });
 
+/**
+ * 守护跨模块调用的一致性：协议路径与库调用必须得到同一结果，
+ * * 进度阶段的顺序也必须与业务执行顺序一致（先校验、后提交）。
+ */
 describe("跨模块链路集成（config → registry → service）", () => {
   afterEach(() => {
     FlomoClient.resetMockDatabase(SEED_NOTES);

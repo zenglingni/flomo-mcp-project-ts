@@ -59,6 +59,10 @@ async function createServer(apiUrl: string) {
   return createFlomoServer(apiUrl);
 }
 
+/**
+ * 守护 SDK 适配层：handler 是否注册、参数是否透传、失败是否落成 isError 形态；
+ * * 通过劫持 SDK Server 实现零网络、零子进程验证。
+ */
 describe("SDK stdio 服务端（协议适配层）", () => {
   beforeEach(() => {
     listToolsHandler = null;

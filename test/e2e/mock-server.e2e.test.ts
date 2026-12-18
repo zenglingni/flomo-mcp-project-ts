@@ -18,6 +18,10 @@ import { startStdioSession } from "../helpers/stdio-session.js";
 /** 编译后的样本启动器。 */
 const MOCK_SERVER_ENTRY = "build/test/samples/mock-server.js";
 
+/**
+ * 守护样本启动器：数据集注入必须生效；数据集缺失必须快速失败，
+ * * 不允许静默回落到默认 3 条种子（否则"生成成功"但内容错位）。
+ */
 describe("E2E 样本启动器（数据集注入）", () => {
   it("✅ 注入生效：检索 N005 命中数据集里的第 5 条", async () => {
     const session = await startStdioSession({ serverEntry: MOCK_SERVER_ENTRY });
