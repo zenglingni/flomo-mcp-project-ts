@@ -55,7 +55,7 @@ vi.mock("@modelcontextprotocol/sdk/server/index.js", async (importOriginal) => {
 
 /** 动态导入被测模块（必须在 vi.mock 之后），并提供创建实例的快捷方式。 */
 async function createServer(apiUrl: string) {
-  const { createFlomoServer } = await import("../src/mcp-sdk-server.js");
+  const { createFlomoServer } = await import("../../src/mcp-sdk-server.js");
   return createFlomoServer(apiUrl);
 }
 

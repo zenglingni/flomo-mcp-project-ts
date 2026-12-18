@@ -1,0 +1,21 @@
+# 提交前门禁（pre-commit）：只放"快"检查，保证 3 秒内可完成
+#
+# 设计取舍：
+# - 这里跑类型检查 + 单元/集成测试（不含 spawn 子进程的 E2E），
+#   让开发者每次提交都能在数秒内拿到反馈；
+# - 完整门禁（E2E + 覆盖率阈值）放在 pre-push 与 CI，避免提交过慢导致
+#   开发者习惯性 `--no-verify` 绕过。
+#
+# 万一需要临时跳过：git commit --no-verify（CI 仍会拦截）。
+set -e
+
+echo "▶ [pre-commit] TypeScript 类型检查（tsc --noEmit）"
+npm run typecheck
+
+echo "▶ [pre-commit] 单元测试（test/unit）"
+npm run test:unit
+
+echo "▶ [pre-commit] 集成测试（test/integration）"
+npm run test:integration
+
+echo "✅ [pre-commit] 通过"

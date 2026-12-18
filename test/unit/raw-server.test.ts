@@ -15,8 +15,8 @@
  */
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { FlomoClient, SEED_NOTES } from "../src/flomo.js";
-import { handleRequest } from "../src/mcp-raw-server.js";
+import { FlomoClient, SEED_NOTES } from "../../src/flomo.js";
+import { handleRequest } from "../../src/mcp-raw-server.js";
 
 /** JSON-RPC 响应结构（测试断言用）。 */
 interface CapturedResponse {

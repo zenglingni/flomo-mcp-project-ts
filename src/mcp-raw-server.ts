@@ -63,12 +63,41 @@ export interface RawServerContext {
 }
 
 /**
- * 把响应写成一行 JSON 到 stdout。
+ * 可注入的运行时 IO。
+ *
+ * 可测试性改造：默认用 `process.stdin` / `process.stdout` / `process.stderr`，
+ * 单测可以传入内存流，从而**不抢占测试进程的标准输入**（否则 vitest 会挂住）。
+ */
+export interface RawServerIo {
+  /** 报文输入流，默认 `process.stdin` */
+  input?: NodeJS.ReadableStream;
+  /** 协议报文输出函数，默认写 `process.stdout` */
+  write?: (chunk: string) => void;
+  /** 日志输出函数，默认写 `process.stderr` */
+  log?: (chunk: string) => void;
+}
+
+/** 默认的报文输出：写 stdout（协议通道）。 */
+const defaultWrite = (chunk: string): void => {
+  process.stdout.write(chunk);
+};
+
+/** 默认的日志输出：写 stderr（绝不能污染 stdout）。 */
+const defaultLog = (chunk: string): void => {
+  process.stderr.write(chunk);
+};
+
+/**
+ * 把响应写成一行 JSON。
  *
  * @param response 待发送的 JSON-RPC 响应
+ * @param write    输出函数（默认 stdout）
  */
-function sendResponse(response: JsonRpcResponse): void {
-  process.stdout.write(`${JSON.stringify(response)}\n`);
+function sendResponse(
+  response: JsonRpcResponse,
+  write: (chunk: string) => void = defaultWrite,
+): void {
+  write(`${JSON.stringify(response)}\n`);
 }
 
 /**
@@ -77,13 +106,15 @@ function sendResponse(response: JsonRpcResponse): void {
  * @param id      请求 ID（无法解析时为 null）
  * @param code    错误码
  * @param message 错误描述
+ * @param write   输出函数（默认 stdout）
  */
 function sendError(
   id: number | string | null,
   code: number,
   message: string,
+  write: (chunk: string) => void = defaultWrite,
 ): void {
-  sendResponse({ jsonrpc: "2.0", id, error: { code, message } });
+  sendResponse({ jsonrpc: "2.0", id, error: { code, message } }, write);
 }
 
 /**
@@ -100,6 +131,7 @@ export async function handleRequest(
   context: RawServerContext,
   request: JsonRpcRequest,
   reply: (response: JsonRpcResponse) => void = sendResponse,
+  log: (chunk: string) => void = defaultLog,
 ): Promise<void> {
   const { id, method, params } = request;
 
@@ -127,7 +159,7 @@ export async function handleRequest(
 
   // ---- 路由 3：业务请求必须带 id，否则无法配对 ----
   if (id === undefined) {
-    process.stderr.write(`⚠️ 收到无法配对的报文（缺少 id）：${method}\n`);
+    log(`⚠️ 收到无法配对的报文（缺少 id）：${method}\n`);
     return;
   }
 
@@ -164,12 +196,18 @@ export async function handleRequest(
  * 启动原生 stdio 服务：逐行读取报文并分发。
  *
  * @param context 运行时上下文（默认从命令行 / 环境变量解析地址）
+ * @param io      可注入的输入输出（默认走进程标准流；单测传内存流）
  */
 export function startRawServer(
   context: RawServerContext = { apiUrl: readServerConfig().apiUrl },
+  io: RawServerIo = {},
 ): void {
+  const write = io.write ?? defaultWrite;
+  const log = io.log ?? defaultLog;
+  const input = io.input ?? process.stdin;
+
   const reader = readline.createInterface({
-    input: process.stdin,
+    input,
     // 输出不交给 readline：我们自己往 stdout 写协议报文，避免它插入额外字符
     output: undefined,
     terminal: false,
@@ -186,20 +224,20 @@ export function startRawServer(
       request = JSON.parse(trimmed) as JsonRpcRequest;
     } catch {
       // 解析失败返回标准 -32700；此时无法知道请求 id，按规范填 null
-      sendError(null, JSON_RPC_ERRORS.PARSE_ERROR, "Parse error");
+      sendError(null, JSON_RPC_ERRORS.PARSE_ERROR, "Parse error", write);
       return;
     }
 
     // 不 await：允许客户端连续发送多条请求（stdio 是并发管道，不是串行 RPC）
-    void handleRequest(context, request).catch((error: unknown) => {
-      // handleRequest 内部已降级业务异常；走到这里说明是代码缺陷，写 stderr 留证据
-      process.stderr.write(
-        `❌ 处理报文失败: ${error instanceof Error ? error.message : String(error)}\n`,
-      );
-    });
+    void handleRequest(context, request, (response) => sendResponse(response, write), log).catch(
+      (error: unknown) => {
+        // handleRequest 内部已降级业务异常；走到这里说明是代码缺陷，写 stderr 留证据
+        log(`❌ 处理报文失败: ${error instanceof Error ? error.message : String(error)}\n`);
+      },
+    );
   });
 
-  process.stderr.write("✅ Raw MCP Server 已启动，正在监听 Stdio...\n");
+  log("✅ Raw MCP Server 已启动，正在监听 Stdio...\n");
 }
 
 /** 判断是否被直接执行（被 import 时不启动 stdin 监听）。 */
@@ -207,6 +245,8 @@ const invokedDirectly =
   process.argv[1] !== undefined &&
   pathToFileURL(process.argv[1]).href === import.meta.url;
 
+/* v8 ignore start -- 进程入口分支：以 `node xxx.js` 运行时才执行，测试进程内无法触发 */
 if (invokedDirectly) {
   startRawServer();
 }
+/* v8 ignore stop */

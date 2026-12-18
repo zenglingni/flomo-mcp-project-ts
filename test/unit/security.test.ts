@@ -20,8 +20,8 @@ import {
   sanitizeSubprocessEnv,
   SECURITY_ALERT_CODES,
   validateApiUrl,
-} from "../src/security.js";
-import type { SecurityAlert } from "../src/types.js";
+} from "../../src/security.js";
+import type { SecurityAlert } from "../../src/types.js";
 
 /**
  * 捕获测试期间写入 stderr 的 SECURITY_ALERT 行并解析成对象。
@@ -214,5 +214,16 @@ describe("security.loadEnvSafely", () => {
     expect(alerts).toHaveLength(1);
     // 关键断言：确实没有把链接指向的内容读进来
     expect(process.env.FLOMO_TEST_SHOULD_NOT_LOAD).toBeUndefined();
+  });
+
+  it("⚠️ 边界：路径是目录（非常规文件）时静默跳过，不读取也不告警", () => {
+    // 用"同名目录"模拟攻击者把 .env 换成目录/设备文件等非普通文件
+    const envPath = path.join(tempDir, ".env");
+    fs.mkdirSync(envPath);
+
+    const result = loadEnvSafely(envPath);
+
+    expect(result.loaded).toBe(false);
+    expect(result.alerts).toEqual([]);
   });
 });

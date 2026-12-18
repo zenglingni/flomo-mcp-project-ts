@@ -1,13 +1,23 @@
 name: MCP Quality Assurance CI
 
+# 触发时机：提交到 main、以及所有指向 main 的 PR。
+# PR 场景下若任一 job 失败，GitHub 会标记 required check 失败从而阻断合并
+# （需在仓库 Settings → Branches → Branch protection 中把
+#  "MCP Quality Assurance CI / quality-gate" 设为 Required）。
 on:
   push:
     branches: ["main"]
   pull_request:
     branches: ["main"]
 
+# 同一分支的新推送取消旧流水线，避免排队浪费额度
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build-and-test:
+  quality-gate:
+    name: quality-gate
     runs-on: ubuntu-latest
 
     strategy:
@@ -31,19 +41,42 @@ jobs:
       - name: Rebuild native bindings for Linux
         run: npm rebuild
 
+      # ---- 静态门禁 ----
       - name: Typecheck (tsc --noEmit)
         run: npm run typecheck
 
       - name: Build TypeScript
         run: npm run build
 
-      # L1/L2/L3 测试矩阵：Controller 单测 + Service 单测 + stdio/HTTP 端到端
-      - name: Run Full Test Matrix
-        run: npm test
+      # ---- 分层测试 + 覆盖率门禁 ----
+      # 一条命令同时完成：unit → integration → e2e 全量执行、
+      # 覆盖率采集（行 ≥90% / 分支 ≥85%，阈值在 vitest.config.ts 中），
+      # 以及 JUnit 报告落盘。任一阈值不达标时 vitest 以非 0 退出，job 失败 → 阻断合并。
+      - name: Run tests with coverage gate
+        run: npm run test:ci
 
-      # L4 门禁：协议 Trace 状态机校验（时序 / ID 配对 / 丢包 / 通知规范）
+      # ---- 协议门禁（L4）----
       - name: Run Trace Protocol Validation
         run: npm run test:trace
+
+      # ---- 报告可视化：覆盖率高亮报告 + JUnit 用例报告 ----
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-node-${{ matrix.node-version }}
+          path: |
+            coverage/
+            coverage/coverage-summary.json
+          if-no-files-found: ignore
+
+      - name: Upload JUnit test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-node-${{ matrix.node-version }}
+          path: reports/junit.xml
+          if-no-files-found: ignore
 
       # 保留 trace 与构建产物，失败时可直接下载排查
       - name: Upload traces
@@ -54,3 +87,18 @@ jobs:
           path: |
             test/trace*.jsonl
           if-no-files-found: ignore
+
+      # PR 场景下把覆盖率摘要直接贴到 Job Summary，评审时无需下载产物
+      - name: Publish coverage summary to Job Summary
+        if: always()
+        run: |
+          node --input-type=module -e "
+          import fs from 'node:fs';
+          const p = 'coverage/coverage-summary.json';
+          if (!fs.existsSync(p)) { console.log('未生成覆盖率摘要，跳过'); process.exit(0); }
+          const { total } = JSON.parse(fs.readFileSync(p, 'utf8'));
+          const line = (m) => \`| \${m} | \${total[m].pct}% | \${total[m].covered}/\${total[m].total} |\`;
+          const body = ['## 覆盖率门禁（行 ≥90% / 分支 ≥85%）', '', '| 指标 | 覆盖率 | 覆盖/总数 |', '| :--- | ---: | ---: |',
+            line('lines'), line('statements'), line('branches'), line('functions'), ''].join('\n');
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, body);
+          "

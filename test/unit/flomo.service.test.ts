@@ -14,7 +14,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
-import { FlomoClient, MOCK_API_URL_MARKER, SEED_NOTES } from "../src/flomo.js";
+import { FlomoClient, MOCK_API_URL_MARKER, SEED_NOTES } from "../../src/flomo.js";
 
 /** 断言用的 mock 地址（含 mock.test 即走本地短路）。 */
 const MOCK_URL = "https://mock.test/webhook";

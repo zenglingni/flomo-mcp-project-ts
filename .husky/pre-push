@@ -1,0 +1,18 @@
+# 推送前门禁（pre-push）：完整分层测试 + 覆盖率硬性阈值
+#
+# 为什么放在 push 而不是 commit：
+# - E2E 需要先 `npm run build`（子进程跑的是编译产物），耗时明显高于单测；
+# - push 是"共享给别人之前"的最后一道关，慢一点可以接受；
+# - 覆盖率阈值由 vitest.config.ts 的 thresholds 统一维护，这里只负责触发。
+set -e
+
+echo "▶ [pre-push] 构建编译产物（E2E 依赖 build/）"
+npm run build
+
+echo "▶ [pre-push] 全量测试 + 覆盖率门禁（行 ≥90% / 分支 ≥85%）"
+npm run test:coverage
+
+echo "▶ [pre-push] MCP 协议 Trace 门禁（L4）"
+node build/test/check_trace.js test/trace.jsonl
+
+echo "✅ [pre-push] 通过"

@@ -16,7 +16,7 @@ import {
   DEFAULT_PORT,
   parseArgv,
   readServerConfig,
-} from "../src/config.js";
+} from "../../src/config.js";
 
 describe("parseArgv", () => {
   it("✅ 支持 --key=value 形式", () => {
@@ -41,6 +41,11 @@ describe("parseArgv", () => {
     });
     // 不以 -- 开头的裸参数本项目不使用
     expect(parseArgv(["positional"])).toEqual({});
+  });
+
+  it("⚠️ 边界：单独的 -- 不产生键值，也不吞掉后续参数", () => {
+    // `--` 是 POSIX 的"参数结束"标记，这里按空开关处理
+    expect(parseArgv(["--", "--port=9000"])).toEqual({ port: "9000" });
   });
 });
 

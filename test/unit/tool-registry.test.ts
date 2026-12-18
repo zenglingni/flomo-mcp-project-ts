@@ -13,7 +13,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { FlomoClient, SEED_NOTES } from "../src/flomo.js";
+import { FlomoClient, SEED_NOTES } from "../../src/flomo.js";
 import {
   executeTool,
   getClient,
@@ -21,7 +21,7 @@ import {
   selectToolDefinitions,
   STREAM_TOOL_NAMES,
   TOOL_DEFINITIONS,
-} from "../src/tool-registry.js";
+} from "../../src/tool-registry.js";
 
 /** 走 Mock 分支的地址（不触网）。 */
 const MOCK_URL = "https://mock.test";
@@ -162,6 +162,15 @@ describe("executeTool（tools/call 分发）", () => {
     expect(readBack.content[0].text).toBe(
       "Execution failed: 找不到 ID 为 2 的笔记",
     );
+  });
+
+  it("⚠️ delete_note：重复删除同一条时幂等失败（第二次提示无法删除）", async () => {
+    const first = await executeTool(MOCK_URL, "delete_note", { id: 2 });
+    expect(first.isError).toBeFalsy();
+
+    const second = await executeTool(MOCK_URL, "delete_note", { id: 2 });
+    expect(second.isError).toBe(true);
+    expect(second.content[0].text).toContain("无法删除");
   });
 
   // ---- 参数校验 ----

@@ -301,7 +301,7 @@ export function createFlomoHttpServer(
     }
 
     void handleMcpPost(req, res, options, route).catch((error: unknown) => {
-      // 走到这里说明是未预期异常（通常是 SDK 内部问题），尽量给出结构化错误而不是挂起连接
+      /* v8 ignore start -- 防御分支：SDK 内部未预期异常才会进入，正常协议交互无法构造 */
       if (!res.headersSent) {
         sendJsonResponse(res, 500, {
           jsonrpc: "2.0",
@@ -314,6 +314,7 @@ export function createFlomoHttpServer(
         return;
       }
       res.end();
+      /* v8 ignore stop */
     });
   });
 }
@@ -341,7 +342,6 @@ export async function startFlomoHttpServer(
       resolve();
     });
   });
-
   const address = server.address();
   const port = typeof address === "object" && address !== null ? address.port : options.port;
   const base = `http://${options.host}:${port}`;
@@ -363,6 +363,7 @@ const invokedDirectly =
   process.argv[1] !== undefined &&
   pathToFileURL(process.argv[1]).href === import.meta.url;
 
+/* v8 ignore start -- 进程入口分支：以 `node xxx.js` 运行时才执行，测试进程内无法触发 */
 if (invokedDirectly) {
   const config = readServerConfig();
   startFlomoHttpServer({
@@ -389,3 +390,4 @@ if (invokedDirectly) {
       process.exit(1);
     });
 }
+/* v8 ignore stop */

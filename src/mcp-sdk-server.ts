@@ -17,6 +17,7 @@
  */
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
@@ -68,14 +69,18 @@ export function createFlomoServer(apiUrl: string): Server {
 /**
  * 以 stdio 传输启动服务（阻塞直到 stdin 关闭）。
  *
- * @param apiUrl flomo 地址；默认从命令行 / 环境变量解析
+ * 可测试性改造：传输层可注入，单测传入 `InMemoryTransport` 即可验证
+ * "启动函数真的把 Server 接到了传输层上"，而不必 spawn 子进程。
+ *
+ * @param apiUrl    flomo 地址；默认从命令行 / 环境变量解析
+ * @param transport 传输层；默认 stdio
  * @returns 传输层关闭后 resolve
  */
 export async function startStdioServer(
   apiUrl: string = readServerConfig().apiUrl,
+  transport: Transport = new StdioServerTransport(),
 ): Promise<void> {
   const server = createFlomoServer(apiUrl);
-  const transport = new StdioServerTransport();
   await server.connect(transport);
 }
 
@@ -88,6 +93,7 @@ const invokedDirectly =
   process.argv[1] !== undefined &&
   pathToFileURL(process.argv[1]).href === import.meta.url;
 
+/* v8 ignore start -- 进程入口分支：以 `node xxx.js` 运行时才执行，测试进程内无法触发 */
 if (invokedDirectly) {
   startStdioServer().catch((error: unknown) => {
     // 启动失败必须写 stderr：stdout 是协议通道，写任何东西都会污染 JSON-RPC
@@ -97,3 +103,4 @@ if (invokedDirectly) {
     process.exit(1);
   });
 }
+/* v8 ignore stop */

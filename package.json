@@ -22,8 +22,14 @@
 
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "vitest run test/client.e2e.test.ts test/streamable-http.e2e.test.ts",
-    "test:trace": "node build/test/check_trace.js test/trace.jsonl"
+    "test:unit": "vitest run test/unit",
+    "test:integration": "vitest run test/integration",
+    "test:e2e": "vitest run test/e2e",
+    "test:coverage": "vitest run --coverage",
+    "test:ci": "vitest run --coverage --reporter=default --reporter=junit --outputFile.junit=reports/junit.xml",
+    "test:trace": "node build/test/check_trace.js test/trace.jsonl",
+
+    "prepare": "husky"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
@@ -31,6 +37,8 @@
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "@vitest/coverage-v8": "^2.1.9",
+    "husky": "^9.1.7",
     "typescript": "^5.8.0",
     "vitest": "^2.1.9"
   }

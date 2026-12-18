@@ -10,6 +10,7 @@ build/
 test/trace.jsonl
 test/trace-raw.jsonl
 coverage/
+reports/
 
 # 系统文件
 .DS_Store
