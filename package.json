@@ -1,27 +1,36 @@
 {
   "name": "flomo-mcp",
-  "version": "1.0.0",
+  "version": "2.0.0",
+  "description": "基于 Model Context Protocol (MCP) 的 Flomo 笔记服务端（stdio + Streamable HTTP 双轨实现）",
   "type": "module",
+  "main": "build/src/index.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
-    "build": "tsc",
-    
+    "clean": "node -e \"require('node:fs').rmSync('build',{recursive:true,force:true})\"",
+    "build": "npm run clean && tsc",
+    "typecheck": "tsc --noEmit",
+
     "start:sdk": "node build/src/mcp-sdk-server.js",
     "start:raw": "node build/src/mcp-raw-server.js",
-    
+    "start:http": "node build/src/streamable-http-server.js",
+
     "client:sdk": "node build/src/mcp-sdk-client.js",
     "client:raw": "node build/src/mcp-raw-client.js",
-    
+    "client:http": "node build/src/streamable-http-client.js",
+
     "test": "vitest run",
-    "test:e2e": "vitest run test/client.e2e.test.ts",
+    "test:watch": "vitest",
+    "test:e2e": "vitest run test/client.e2e.test.ts test/streamable-http.e2e.test.ts",
     "test:trace": "node build/test/check_trace.js test/trace.jsonl"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^0.6.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "dotenv": "^16.4.5"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
-    "nock": "^13.5.4",
     "typescript": "^5.8.0",
     "vitest": "^2.1.9"
   }

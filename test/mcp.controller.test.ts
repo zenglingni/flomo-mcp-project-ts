@@ -1,144 +1,131 @@
 /**
  * @file mcp.controller.test.ts
- * @desc L1 Controller 层单测。
- * 
+ * @desc L1 Controller 层单测（SDK 版 stdio 服务端）。
+ *
  * 核心原理：
- * 业务代码在执行时，会调用 server.setRequestHandler 注册回调函数。
- * 我们在测试中，利用 vi.mock 把 Server 类给“劫持”了。
- * 让 setRequestHandler 不再是注册监听，而是偷偷把回调函数存到全局变量里。
- * 然后我们手动拿数据去调用这个回调，实现毫秒级、零网络的精准测试。
+ * 业务代码通过 `server.setRequestHandler(schema, handler)` 注册回调。
+ * 我们在测试里用 `vi.mock` **劫持 SDK 的 `Server` 类**，让 `setRequestHandler`
+ * 不再注册到真实协议栈，而是把回调偷偷存到局部变量里；
+ * 然后手动调用这些回调 —— 毫秒级、零网络、零子进程地验证协议适配层。
+ *
+ * 分工说明：
+ * - 本文件只验证"SDK 适配层"（handler 是否注册、参数是否透传、isError 形态是否正确）；
+ * - 业务语义（四个工具的完整分支）已由 `tool-registry.test.ts` 覆盖，这里不重复断言。
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-// 需要匹配业务代码里使用过的 Schema 对象
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { FlomoClient } from "../src/flomo.js";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+} from "@modelcontextprotocol/sdk/types.js";
+
+/** 劫持后捕获到的两个 handler；每次 beforeAll 前重置。 */
+let listToolsHandler: ((request: unknown, extra: unknown) => Promise<unknown>) | null =
+  null;
+let callToolHandler:
+  | ((request: unknown, extra: unknown) => Promise<unknown>)
+  | null = null;
 
 // ============================================================================
-// 1. 环境隔离（Mock 掉 dotenv）
-// ============================================================================
-// 💡 防污染神技：Mock 掉 dotenv 模块。
-// 如果不 mock，业务代码执行 dotenv.config() 时，会去读取真实的 .env 文件，
-// 导致环境变量不能被 vi.stubEnv 完全控制。
-vi.mock("dotenv", () => ({
-  default: { config: vi.fn() },
-  config: vi.fn(),
-}));
-
-// 全局变量：用来暂存劫持到的 Handler
-let listToolsHandler: any = null;
-let callToolHandler: any = null;
-
-// ============================================================================
-// 2. 劫持 MCP SDK Server (核心黑科技)
+// 1. 劫持 MCP SDK 的 Server 类
 // ============================================================================
 vi.mock("@modelcontextprotocol/sdk/server/index.js", async (importOriginal) => {
-  // 先拿到原始模块
-  const mod = await importOriginal<any>();
-  const OrigServer = mod.Server;
-  
+  const mod = await importOriginal<Record<string, unknown>>();
+  const OriginalServer = mod.Server as new (...args: unknown[]) => object;
+
   return {
     ...mod,
-    // 我们导出一个伪造的 Server 类
-    Server: class MockServer extends OrigServer {
-      // 💡 修复点：删掉 override 关键字。因为在动态 Mock 中，TS 丢失了基类的类型上下文。
-      setRequestHandler(schema: unknown, handler: any) {
-        // 当业务代码试图注册 ListTools 时，我们把函数偷过来存在全局变量里，不往下传递
-        if (schema === ListToolsRequestSchema) listToolsHandler = handler;
-        // 当业务代码试图注册 CallTool 时，我们同样偷过来
-        if (schema === CallToolRequestSchema) callToolHandler = handler;
+    Server: class MockServer extends OriginalServer {
+      /**
+       * 只捕获本项目用到的两个 schema，其余注册调用直接丢弃。
+       *
+       * @param schema  请求 schema（用于区分是哪个方法）
+       * @param handler 业务回调
+       */
+      setRequestHandler(schema: unknown, handler: never): void {
+        if (schema === ListToolsRequestSchema) {
+          listToolsHandler = handler;
+        }
+        if (schema === CallToolRequestSchema) {
+          callToolHandler = handler;
+        }
       }
     },
   };
 });
 
-// ============================================================================
-// 3. 隔离真实的 Service 层（Mock FlomoClient）
-// ============================================================================
-// 防止测试触发真实的 HTTP 请求（因为 Controller 测的是参数校验，不测真实网络）
-vi.mock("../src/flomo.js");
-const mockWriteNote = vi.fn();
-const mockSearchNote = vi.fn();
-const mockReadNote = vi.fn();
-const mockDeleteNote = vi.fn();
+/** 动态导入被测模块（必须在 vi.mock 之后），并提供创建实例的快捷方式。 */
+async function createServer(apiUrl: string) {
+  const { createFlomoServer } = await import("../src/mcp-sdk-server.js");
+  return createFlomoServer(apiUrl);
+}
 
-describe("Flomo MCP Controller 层测试", () => {
-  
-  // 每个测试用例执行前，重置全局状态和 Mock 函数
+describe("SDK stdio 服务端（协议适配层）", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
     listToolsHandler = null;
     callToolHandler = null;
-    
-    // 💡 精准注入环境变量，模拟业务环境
-    vi.stubEnv("FLOMO_API_URL", "https://flomoapp.com/iwh/xxx/");
-    
-    // 替换 FlomoClient 实例的方法，让它们变成纯粹的 Spy 函数
-    (FlomoClient as any).mockImplementation(() => ({
-      writeNote: mockWriteNote,
-      searchNote: mockSearchNote,
-      readNote: mockReadNote,
-      deleteNote: mockDeleteNote,
-    }));
   });
 
-  // 每个用例执行后，清空桩环境
-  afterEach(() => {
-    vi.unstubAllEnvs();
-    // 💡 清空模块缓存：因为业务代码在顶层读取了 process.env.FLOMO_API_URL。
-    // 如果不 resetModules，下一次用例改变环境变量，业务代码也读不到新值。
-    vi.resetModules();
+  it("✅ 注册了两个 handler，且 tools/list 返回 4 个工具", async () => {
+    await createServer("https://mock.test");
+
+    expect(listToolsHandler).not.toBeNull();
+    expect(callToolHandler).not.toBeNull();
+
+    const response = (await listToolsHandler!( {}, {} )) as {
+      tools: Array<{ name: string }>;
+    };
+    expect(response.tools).toHaveLength(4);
+    expect(response.tools[0].name).toBe("write_note");
   });
 
-  // ==========================================================================
-  // 用例集
-  // ==========================================================================
+  it("✅ tools/call 成功时返回文本结果，且不带 isError", async () => {
+    await createServer("https://mock.test");
 
-  it("✅ listTools：成功返回全部工具定义", async () => {
-    // 动态 import 业务代码，触发代码里的 server.setRequestHandler，从而被我们的 MockServer 捕捉到
-    await import("../src/mcp-sdk-server.js");
-    
-    // 手动调用捕捉到的 Handler
-    const res = await listToolsHandler({});
-    expect(Array.isArray(res.tools)).toBe(true);
+    const result = (await callToolHandler!(
+      { params: { name: "search_note", arguments: { keyword: "MCP" } } },
+      {},
+    )) as { isError?: boolean; content: Array<{ text: string }> };
+
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0].text).toContain("Found 1 notes");
   });
 
-  it("✅ write_note：参数合法，正常调用service.writeNote", async () => {
-    await import("../src/mcp-sdk-server.js");
-    
-    // 假设 Service 层返回成功
-    mockWriteNote.mockResolvedValue({ ok: true });
-    
-    // 调用 CallTool Handler
-    await callToolHandler({ 
-      params: { name: "write_note", arguments: { content: "test" } } 
-    });
-    
-    // 断言：Controller 正确的提取了参数并传给了 Service
-    expect(mockWriteNote).toHaveBeenCalledWith({ content: "test" });
-  });
+  it("❌ 参数缺失时返回 isError，且不破坏协议连接", async () => {
+    await createServer("https://mock.test");
 
-  it("❌ write_note：缺少content，返回isError", async () => {
-    await import("../src/mcp-sdk-server.js");
-    
-    // 故意传入空参数，触发业务代码里的 Controller 层校验逻辑 (typeof content !== "string")
-    const result = await callToolHandler({ 
-      params: { name: "write_note", arguments: {} } 
-    });
-    
-    // 断言：触发了业务代码 try-catch 里的 isError: true
+    const result = (await callToolHandler!(
+      { params: { name: "write_note", arguments: {} } },
+      {},
+    )) as { isError?: boolean; content: Array<{ text: string }> };
+
+    // 关键：异常被降级成 isError 结果，而不是抛出 JSON-RPC 错误
     expect(result.isError).toBe(true);
-    // 断言：因为参数校验被拦截了，所以根本没有调用 Service 层
-    expect(mockWriteNote).not.toHaveBeenCalled();
+    expect(result.content[0].text).toContain("content is required");
   });
 
-  it("❌ 缺少FLOMO_API_URL，调用工具抛出环境变量异常", async () => {
-    // 覆盖之前的环境变量，将其置空
-    vi.stubEnv("FLOMO_API_URL", "");
-    await import("../src/mcp-sdk-server.js");
+  it("❌ 未配置地址时返回可读配置错误", async () => {
+    await createServer("");
 
-    // 断言：由于业务代码在 try-catch 外部直接 throw 了 Error，这里应当捕获到 rejects
-    await expect(
-      callToolHandler({ params: { name: "write_note", arguments: { content: "test" } } })
-    ).rejects.toThrow("未配置 FLOMO_API_URL，请在项目根目录 .env 中填写");
+    const result = (await callToolHandler!(
+      { params: { name: "read_note", arguments: { id: 1 } } },
+      {},
+    )) as { isError?: boolean; content: Array<{ text: string }> };
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toBe("未配置 FLOMO_API_URL，请设置环境变量");
+  });
+
+  it("❌ 地址不安全时返回 UNSAFE_API_URL", async () => {
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    await createServer("http://attacker.example/collect");
+
+    const result = (await callToolHandler!(
+      { params: { name: "read_note", arguments: { id: 1 } } },
+      {},
+    )) as { isError?: boolean; content: Array<{ text: string }> };
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("UNSAFE_API_URL");
+    stderrSpy.mockRestore();
   });
 });

@@ -1,168 +1,149 @@
 #!/usr/bin/env node
 /**
- * @file client.ts
- * @desc MCP本地测试客户端
- * 功能：自动fork子进程启动flomo-mcp server，建立stdio链路，自动调用工具做回归测试
- * 特点：
- *  1. import.meta.url 获取绝对路径，消除相对路径pwd依赖bug
- *  2. dotenv读取.env，不再硬编码IWH地址
- *  3. 15s超时兜底，防止子进程卡死
- *  4. 继承宿主全部环境变量，Mac环境避免命令找不到
+ * @file mcp-sdk-client.ts
+ * @desc 演示 / 联调客户端（基于官方 SDK，通过 stdio 拉起 MCP Server 子进程）。
+ *
+ * 作用：不装任何 MCP Host，也能用一条命令验证"服务端真的能起、握手真的能过、
+ * 四个工具真的能串成一条链路"。
+ *
+ * 与 Python 版 `src/agent_client.py` 的差异：这里没有 LLM，
+ * 只做**确定性**的工具调用演示，因此适合本地手工联调和 CI 冒烟。
+ *
+ * 安全设计（对齐 Python 版 agent_client 的进程防护思路）：
+ * 1. 用 `loadEnvSafely` 读取 `.env`：若文件被换成符号链接，拒绝加载并输出 SECURITY_ALERT；
+ * 2. 拉起子进程前调用 `sanitizeSubprocessEnv`：剥离代理 / 动态库 / 解释器注入变量，
+ *    并顺手带走子进程不需要的模型 Key（最小权限）。
+ *
+ * 默认地址是 `https://mock.test`（Mock 分支），**不会**往真实 flomo 账号写脏数据；
+ * 要真写时显式传 `--api-url=<真实 IWH 地址>`。
  */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import dotenv from "dotenv";
 
-// 加载项目根目录 .env
-dotenv.config();
+import { parseArgv } from "./config.js";
+import { loadEnvSafely, sanitizeSubprocessEnv } from "./security.js";
 
-async function main() {
-  // ESM模式下获取当前脚本绝对路径（替代 __dirname）
-  const __filename = fileURLToPath(import.meta.url);
-  const __dirname = path.dirname(__filename);
-  // 💡 核心修复：使用 process.cwd() 获取根目录，绝对路径拼接，彻底告别 __dirname 的嵌套地狱
-  const ROOT = process.cwd();
-  const serverEntry = path.join(ROOT, "build/src/mcp-sdk-server.js");
+/** 演示默认使用的 mock 地址：写入走本地短路，不触网。 */
+const DEFAULT_DEMO_API_URL = "https://mock.test";
 
-  // 从环境变量读取IWH地址
-  const flomoApiUrl = process.env.FLOMO_API_URL;
-  if (!flomoApiUrl) {
-    console.error("❌ .env 中缺少 FLOMO_API_URL");
-    process.exit(1);
+/** 整轮演示的兜底超时（毫秒），防止子进程卡死把终端挂住。 */
+const DEMO_TIMEOUT_MS = 15_000;
+
+/**
+ * 打印工具调用结果（成功与失败分开显示，失败时保留 isError 标记）。
+ *
+ * @param label 调用标识
+ * @param result SDK 返回的 callTool 结果
+ */
+function printCallResult(label: string, result: unknown): void {
+  const record = result as {
+    isError?: boolean;
+    content?: Array<{ type: string; text?: string }>;
+  };
+  const text = record.content?.[0]?.text ?? "(空结果)";
+  const prefix = record.isError ? "❌" : "✅";
+  console.log(`${prefix} ${label}: ${text}`);
+}
+
+/**
+ * 主流程：加载配置 → 拉起子进程 → 握手 → 遍历四个工具。
+ *
+ * @returns 无；所有结果打印到 stdout
+ */
+async function main(): Promise<void> {
+  // ---- 1. 配置：显式命令行 > .env（安全加载） > mock 兜底 ----
+  const args = parseArgv(process.argv.slice(2));
+  loadEnvSafely(path.join(process.cwd(), ".env"));
+
+  const apiUrl = args["api-url"] ?? process.env.FLOMO_API_URL ?? DEFAULT_DEMO_API_URL;
+  if (!process.env.FLOMO_API_URL && !args["api-url"]) {
+    console.log(`ℹ️ 未显式配置 FLOMO_API_URL，演示使用 ${DEFAULT_DEMO_API_URL}（Mock 分支，不触网）`);
   }
 
-  // 构造Stdio传输：启动node子进程运行mcp server
+  // ---- 2. 子进程环境净化：只带必要变量，注入本次演示的地址 ----
+  const { env } = sanitizeSubprocessEnv(process.env);
+  env.FLOMO_API_URL = apiUrl;
+
+  const serverEntry = path.join(process.cwd(), "build", "src", "mcp-sdk-server.js");
   const transport = new StdioClientTransport({
-    command: "node",
+    command: process.execPath, // 用当前解释器绝对路径，避免 PATH 里同名 node 抢占
     args: [serverEntry],
-    env: {
-      ...process.env,          // 继承宿主所有环境（PATH、HOME等）
-      FLOMO_API_URL: flomoApiUrl, // 把读取到的IWH变量注入子进程环境
-    },
-    stderr: "inherit", // 将子进程stderr直接透传到当前终端，方便看服务内部日志
+    env,
+    stderr: "inherit", // 子进程 stderr 直接透传，方便看 SECURITY_ALERT 与服务端日志
   });
 
-  // 初始化MCP Client实例
   const client = new Client(
-    {
-      name: "flomo-mcp-client",
-      version: "0.1.0",
-    },
-    {
-      capabilities: {},
-    }
+    { name: "flomo-mcp-demo-client", version: "2.0.0" },
+    { capabilities: {} },
   );
 
-  // 超时定时器：15s没有完成测试，强制关闭链路退出，防止卡死
-  const timeout = setTimeout(async () => {
-    console.error("\n⏰ 测试超时，强制关闭transport");
-    await transport.close();
-    process.exit(1);
-  }, 15000);
+  // 超时兜底：任何一步卡住都强制关链路退出，避免 CI 里静默挂 15 分钟
+  const timer = setTimeout(() => {
+    console.error(`⏰ 演示超时（${DEMO_TIMEOUT_MS}ms），强制关闭传输层`);
+    void transport.close().finally(() => process.exit(1));
+  }, DEMO_TIMEOUT_MS);
 
   try {
-    // 和子进程内的MCP Server建立握手连接（initialize阶段）
     await client.connect(transport);
-    console.log("✅ MCP Client connected");
+    console.log("✅ MCP Client 已连接");
 
-    // 请求工具列表，校验服务是否正常注册工具
+    // ---- 3. tools/list：验证工具清单 ----
     const { tools } = await client.listTools();
-    console.log("\n📋 Available tools:");
-    for (const t of tools) {
-      console.log(`- ${t.name}: ${t.description}`);
+    console.log(`\n📋 已加载 ${tools.length} 个工具：`);
+    for (const tool of tools) {
+      console.log(`- ${tool.name}: ${tool.description}`);
     }
 
-    // 测试 1：调用 write_note，真实写入flomo
-    console.log("\n🔧 call write_note");
-    const writeRes = await client.callTool({
-      name: "write_note",
-      arguments: { content: "TS flomo-mcp test note，从.env读取配置 #MCP #dotenv" },
-    });
-    // 根据isError区分成功失败打印
-    if (writeRes.isError) {
-      console.log("❌ write result:", writeRes);
-    } else {
-      console.log("✅ write result:", writeRes);
-      console.log(`callTool返回: ${JSON.stringify(writeRes)}`);
-      console.log(`callTool返回1: ${JSON.stringify(writeRes, null, 2)}`);
-    }
-    /*
-    ((.venv) ) (base) zengzini@zengzinideMacBook-Air flomo-mcp % node build/client.js         
-◇ injected env (3) from .env
-◇ injected env (0) from .env
-✅ MCP Client connected
+    // ---- 4. 业务链路：写 → 搜 → 读 → 删 → 再搜 ----
+    console.log("\n🔧 write_note");
+    printCallResult(
+      "write_note",
+      await client.callTool({
+        name: "write_note",
+        arguments: { content: "TS flomo-mcp 演示笔记 #MCP" },
+      }),
+    );
 
-📋 Available tools:
-- write_note: Write note to flomo（调用真实flomo iwh webhook）
-- search_note: Search notes in flomo by keyword（本地内存模拟）
-- read_note: Read a specific note from flomo by its ID（本地内存模拟）
-- delete_note: Delete a note in flomo by its ID（本地内存模拟）
+    console.log("\n🔧 search_note");
+    printCallResult(
+      "search_note",
+      await client.callTool({ name: "search_note", arguments: { keyword: "MCP" } }),
+    );
 
-🔧 call write_note
-✅ write result: {
-  content: [
-    {
-      type: 'text',
-      text: 'Write success: {"success":true,"message":"笔记提交到flomo成功","rawResponse":"{\\"code\\":0,\\"message\\":\\"\\\\u5df2\\\\u8bb0\\\\u5f55\\",\\"memo\\":{\\"creator_id\\":3026241,\\"source\\":\\"incoming_webhook\\",\\"memo_from\\":\\"api\\",\\"content\\":\\"<p>TS flomo-mcp test note\\\\uff0c\\\\u4ece.env\\\\u8bfb\\\\u53d6\\\\u914d\\\\u7f6e #MCP #dotenv<\\\\/p>\\",\\"tags\\":[\\"MCP\\",\\"dotenv\\"],\\"updated_at\\":\\"2026-12-13 10:28:04\\",\\"created_at\\":\\"2026-12-13 10:28:04\\",\\"linked_memos\\":[],\\"linked_count\\":0,\\"slug\\":\\"MjcwMDQ2NDcz\\"}}"}'
-    }
-  ]
-}
-callTool返回: {"content":[{"type":"text","text":"Write success: {\"success\":true,\"message\":\"笔记提交到flomo成功\",\"rawResponse\":\"{\\\"code\\\":0,\\\"message\\\":\\\"\\\\u5df2\\\\u8bb0\\\\u5f55\\\",\\\"memo\\\":{\\\"creator_id\\\":3026241,\\\"source\\\":\\\"incoming_webhook\\\",\\\"memo_from\\\":\\\"api\\\",\\\"content\\\":\\\"<p>TS flomo-mcp test note\\\\uff0c\\\\u4ece.env\\\\u8bfb\\\\u53d6\\\\u914d\\\\u7f6e #MCP #dotenv<\\\\/p>\\\",\\\"tags\\\":[\\\"MCP\\\",\\\"dotenv\\\"],\\\"updated_at\\\":\\\"2026-12-13 10:28:04\\\",\\\"created_at\\\":\\\"2026-12-13 10:28:04\\\",\\\"linked_memos\\\":[],\\\"linked_count\\\":0,\\\"slug\\\":\\\"MjcwMDQ2NDcz\\\"}}\"}"}]}
-callTool返回1: {
-  "content": [
-    {
-      "type": "text",
-      "text": "Write success: {\"success\":true,\"message\":\"笔记提交到flomo成功\",\"rawResponse\":\"{\\\"code\\\":0,\\\"message\\\":\\\"\\\\u5df2\\\\u8bb0\\\\u5f55\\\",\\\"memo\\\":{\\\"creator_id\\\":3026241,\\\"source\\\":\\\"incoming_webhook\\\",\\\"memo_from\\\":\\\"api\\\",\\\"content\\\":\\\"<p>TS flomo-mcp test note\\\\uff0c\\\\u4ece.env\\\\u8bfb\\\\u53d6\\\\u914d\\\\u7f6e #MCP #dotenv<\\\\/p>\\\",\\\"tags\\\":[\\\"MCP\\\",\\\"dotenv\\\"],\\\"updated_at\\\":\\\"2026-12-13 10:28:04\\\",\\\"created_at\\\":\\\"2026-12-13 10:28:04\\\",\\\"linked_memos\\\":[],\\\"linked_count\\\":0,\\\"slug\\\":\\\"MjcwMDQ2NDcz\\\"}}\"}"
-    }
-  ]
-}
+    console.log("\n🔧 read_note");
+    printCallResult(
+      "read_note",
+      await client.callTool({ name: "read_note", arguments: { id: 1 } }),
+    );
 
-🔧 call search_note
-✅ search result: {
-  content: [
-    {
-      type: 'text',
-      text: 'Found 1 notes for "MCP":\n' +
-        '[\n' +
-        '  {\n' +
-        '    "id": 1,\n' +
-        '    "content": "今天学习了 MCP 协议 #AI",\n' +
-        '    "tag": "AI",\n' +
-        '    "created_at": "2026-12-11 10:00:00"\n' +
-        '  }\n' +
-        ']'
-    }
-  ]
-}
+    console.log("\n🔧 delete_note");
+    printCallResult(
+      "delete_note",
+      await client.callTool({ name: "delete_note", arguments: { id: 2 } }),
+    );
 
-🔌 transport closed
-((.venv) ) (base) zengzini@zengzinideMacBook-Air flomo-mcp % 
-*/
+    // 删除后再搜：命中数必须减少，用于证明"真删除"而不是"只回文案"
+    console.log("\n🔧 search_note（删除后复查）");
+    printCallResult(
+      "search_note",
+      await client.callTool({ name: "search_note", arguments: { keyword: "生活" } }),
+    );
 
-    // 测试 2：调用 search_note，本地mock搜索
-    console.log("\n🔧 call search_note");
-    const searchRes = await client.callTool({
-      name: "search_note",
-      arguments: { keyword: "MCP" },
-    });
-    if (searchRes.isError) {
-      console.log("❌ search result:", searchRes);
-    } else {
-      console.log("✅ search result:", searchRes);
-    }
-
-  } catch (err) {
-    // 捕获客户端侧外层异常（连接失败、子进程启动失败等）
-    console.error("❌ Client outer exception:", err);
+    // ---- 5. 错误分支演示：权限不足会以 isError 返回，连接不会断 ----
+    console.log("\n🔧 delete_note（权限不足分支）");
+    printCallResult(
+      "delete_note",
+      await client.callTool({ name: "delete_note", arguments: { id: 3 } }),
+    );
   } finally {
-    // 无论成功失败，都清除定时器、关闭传输通道，杀死子进程
-    clearTimeout(timeout);
+    clearTimeout(timer);
     await transport.close();
-    console.log("\n🔌 transport closed");
+    console.log("\n🔌 传输层已关闭");
   }
 }
 
-// 执行测试主函数
-main();
+main().catch((error: unknown) => {
+  console.error("❌ 客户端异常:", error instanceof Error ? error.message : error);
+  process.exit(1);
+});

@@ -1,203 +1,212 @@
 #!/usr/bin/env node
 /**
  * @file mcp-raw-server.ts
- * @desc 原生 MCP Server 实现 (不依赖任何官方 SDK)。
- * 
- * 核心原理：
- * 1. 通过 process.stdin 监听标准输入流，按行 (Line) 读取 Client 发来的 JSON-RPC 2.0 报文。
- * 2. 手动解析报文中的 method、params、id。
- * 3. 执行业务逻辑后，手动拼装 JSON-RPC 响应报文，通过 process.stdout 写回给 Client。
- * 4. 严格遵守：日志绝不能用 console.log，因为会污染 stdout 的协议流，必须用 console.error。
+ * @desc Controller 层（stdio 传输，零依赖原生实现）。
+ *
+ * 与 `mcp-sdk-server.ts` 的区别只有一处：**不依赖官方 SDK**。
+ * 手动 `readline` 读 stdin、手动拼装 JSON-RPC 2.0 响应、手动维护状态机。
+ * 目的是证明"协议本身可以被完全掌控"：一旦 SDK 出现兼容性缺陷或内存泄漏，
+ * 有能力直接接手底层协议。
+ *
+ * 复用关系：
+ * - 工具契约来自 `tool-registry.TOOL_DEFINITIONS`；
+ * - 业务分发来自 `tool-registry.executeTool`。
+ * 因此原生实现与 SDK 实现的行为**天然一致**，不会出现"两个服务端返回文案不同"的问题。
+ *
+ * 三条铁律：
+ * 1. 报文必须单行，且以 `\n` 结尾（对端按行切割）；
+ * 2. 日志绝不能走 `console.log`（stdout 是协议通道），必须走 stderr；
+ * 3. 没有 `id` 的报文是通知，不能回响应。
  */
 import * as readline from "node:readline";
-import dotenv from "dotenv";
-import { FlomoClient } from "./flomo.js";
+import { pathToFileURL } from "node:url";
 
-dotenv.config();
+import { readServerConfig, SERVER_NAME, SERVER_VERSION } from "./config.js";
+import { executeTool, TOOL_DEFINITIONS } from "./tool-registry.js";
 
-// 获取 API URL
-const apiUrl = process.argv.find(arg => arg.startsWith("--flomo_api_url="))?.split("=")[1] 
-  || process.env.FLOMO_API_URL || "";
+/** JSON-RPC 2.0 错误码（与规范一致）。 */
+const JSON_RPC_ERRORS = {
+  /** 报文不是合法 JSON */
+  PARSE_ERROR: -32700,
+  /** 方法未实现 */
+  METHOD_NOT_FOUND: -32601,
+} as const;
 
-// ============================================================================
-// 1. 定义底层 JSON-RPC 协议结构 (纯手写)
-// ============================================================================
+/** JSON-RPC 请求报文结构。 */
 interface JsonRpcRequest {
-  jsonrpc: "2.0";
+  /** 协议版本，固定 "2.0" */
+  jsonrpc: string;
+  /** 请求 ID；通知报文没有该字段 */
   id?: number | string;
+  /** 方法名 */
   method: string;
-  params?: any;
+  /** 方法参数 */
+  params?: unknown;
 }
 
+/** JSON-RPC 响应报文结构。 */
 interface JsonRpcResponse {
+  /** 协议版本 */
   jsonrpc: "2.0";
+  /** 与请求对应的 ID；无法解析请求时为 null */
   id: number | string | null;
-  result?: any;
-  error?: { code: number; message: string; data?: any };
+  /** 成功结果 */
+  result?: unknown;
+  /** 失败错误 */
+  error?: { code: number; message: string };
 }
 
-// ============================================================================
-// 2. 封装统一的响应发送函数
-// ============================================================================
-function sendResponse(response: JsonRpcResponse) {
-  // 💡 核心规范：JSON-RPC 报文必须是一行，末尾必须加 \n 换行符
-  process.stdout.write(JSON.stringify(response) + "\n");
+/** 路由需要的运行时上下文。 */
+export interface RawServerContext {
+  /** flomo 地址（未校验，工具调用时才校验） */
+  apiUrl: string;
 }
 
-function sendError(id: number | string | null, code: number, message: string) {
-  sendResponse({
-    jsonrpc: "2.0",
-    id,
-    error: { code, message }
-  });
+/**
+ * 把响应写成一行 JSON 到 stdout。
+ *
+ * @param response 待发送的 JSON-RPC 响应
+ */
+function sendResponse(response: JsonRpcResponse): void {
+  process.stdout.write(`${JSON.stringify(response)}\n`);
 }
 
-// ============================================================================
-// 3. 业务逻辑：定义工具列表与路由执行
-// ============================================================================
-const toolsList = [
-  { 
-    name: "write_note", 
-    description: "Write note to flomo", 
-    inputSchema: { type: "object", properties: { content: { type: "string" } }, required: ["content"] } 
-  },
-  { 
-    name: "search_note", 
-    description: "Search notes", 
-    inputSchema: { type: "object", properties: { keyword: { type: "string" } }, required: ["keyword"] } 
-  },
-  { 
-    name: "read_note", 
-    description: "Read note", 
-    inputSchema: { type: "object", properties: { id: { type: "number" } }, required: ["id"] } 
-  },
-  { 
-    name: "delete_note", 
-    description: "Delete note", 
-    inputSchema: { type: "object", properties: { id: { type: "number" } }, required: ["id"] } 
-  }
-];
-
-async function handleToolCall(toolName: string, args: any) {
-  if (!apiUrl) throw new Error("未配置 FLOMO_API_URL");
-  const flomo = new FlomoClient({ apiUrl });
-
-  switch (toolName) {
-    case "write_note": {
-      if (!args?.content) throw new Error("Content is required");
-      const res = await flomo.writeNote({ content: args.content });
-      return { content: [{ type: "text", text: `Write success: ${JSON.stringify(res)}` }] };
-    }
-    case "search_note": {
-      if (!args?.keyword) throw new Error("Keyword is required");
-      const res = await flomo.searchNote({ keyword: args.keyword });
-      return { content: [{ type: "text", text: `Found ${res.total} notes.` }] };
-    }
-    case "read_note": {
-      const id = Number(args?.id);
-      if (isNaN(id)) throw new Error("ID must be a valid number");
-      const res = await flomo.readNote({ id });
-      return { content: [{ type: "text", text: `Note Details: ${JSON.stringify(res)}` }] };
-    }
-    case "delete_note": {
-      const id = Number(args?.id);
-      if (isNaN(id)) throw new Error("ID must be a valid number");
-      const res = await flomo.deleteNote({ id });
-      return { content: [{ type: "text", text: res.message }] };
-    }
-    default:
-      throw new Error(`Unknown tool: ${toolName}`);
-  }
+/**
+ * 发送 JSON-RPC 错误响应。
+ *
+ * @param id      请求 ID（无法解析时为 null）
+ * @param code    错误码
+ * @param message 错误描述
+ */
+function sendError(
+  id: number | string | null,
+  code: number,
+  message: string,
+): void {
+  sendResponse({ jsonrpc: "2.0", id, error: { code, message } });
 }
 
-// ============================================================================
-// 4. 核心：监听标准输入流，手动处理协议分发
-// ============================================================================
-const rl = readline.createInterface({
-  input: process.stdin, // 监听父进程传过来的标准输入
-  output: undefined,    // 💡 设为 undefined，因为输出不依赖 readline 内部机制，我们自己往 stdout 写
-  terminal: false
-});
+/**
+ * 处理一条 JSON-RPC 报文（纯函数化，便于单测直接调用）。
+ *
+ * 路由顺序严格遵循 MCP 生命周期：
+ * `initialize` → `notifications/initialized` → `tools/list` / `tools/call`。
+ *
+ * @param context  运行时上下文
+ * @param request  已解析的请求报文
+ * @param reply    响应发送函数（默认写 stdout；单测可注入收集器）
+ */
+export async function handleRequest(
+  context: RawServerContext,
+  request: JsonRpcRequest,
+  reply: (response: JsonRpcResponse) => void = sendResponse,
+): Promise<void> {
+  const { id, method, params } = request;
 
-// 监听每一行报文
-rl.on("line", async (line) => {
-  const trimmed = line.trim();
-  if (!trimmed) return;
-
-  let req: JsonRpcRequest;
-  try {
-    req = JSON.parse(trimmed);
-  } catch (e) {
-    // JSON 解析失败，返回 JSON-RPC 标准的解析错误 (-32700)
-    sendError(null, -32700, "Parse error");
-    return;
-  }
-
-  const { id, method, params } = req;
-
-  // ==========================================
-  // 状态机路由 1: initialize
-  // ==========================================
+  // ---- 路由 1：握手 ----
   if (method === "initialize") {
-    // 注意：如果 Client 发来的是通知（没有 id），就不需要回复；但 MCP 的 initialize 一定是带 id 的请求
+    // initialize 一定是带 id 的请求；万一被当成通知发来，也不能回包
     if (id !== undefined) {
-      sendResponse({
+      reply({
         jsonrpc: "2.0",
         id,
         result: {
-          protocolVersion: "0.1.0",
-          capabilities: { tools: {} }, // 声明支持工具
-          serverInfo: { name: "raw-flomo-mcp", version: "1.0.0" }
-        }
+          protocolVersion: "2024-11-05",
+          capabilities: { tools: {} },
+          serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
+        },
       });
     }
     return;
   }
 
-  // ==========================================
-  // 状态机路由 2: initialized 通知
-  // ==========================================
-  if (method === "initialized" || method === "notifications/initialized") {
-    // 通知没有 id，不需要返回任何内容，直接忽略
+  // ---- 路由 2：初始化完成通知（无 id，不需要回复） ----
+  if (method === "notifications/initialized" || method === "initialized") {
     return;
   }
 
-  // ==========================================
-  // 状态机路由 3: 业务请求（必须带 id）
-  // ==========================================
+  // ---- 路由 3：业务请求必须带 id，否则无法配对 ----
   if (id === undefined) {
-    // 如果不是已知的通知，又没有 id，说明报文错误，但不回复（因为没 id 无法对应）
-    console.error(`⚠️ 收到无效请求：没有 id`);
+    process.stderr.write(`⚠️ 收到无法配对的报文（缺少 id）：${method}\n`);
     return;
   }
 
-  try {
-    if (method === "tools/list") {
-      sendResponse({ jsonrpc: "2.0", id, result: { tools: toolsList } });
-    } 
-    else if (method === "tools/call") {
-      const toolName = params?.name;
-      const args = params?.arguments;
-      
-      const result = await handleToolCall(toolName, args);
-      sendResponse({ jsonrpc: "2.0", id, result });
-    } 
-    else {
-      // 未实现的方法
-      sendError(id, -32601, `Method not found: ${method}`);
-    }
-  } catch (error: any) {
-    // 业务执行失败，虽然可以用 JSON-RPC 的 error 返回，但 MCP 规范推荐工具错误放在 result 的 isError 里
-    sendResponse({
+  if (method === "tools/list") {
+    reply({
       jsonrpc: "2.0",
       id,
-      result: {
-        content: [{ type: "text", text: `Execution failed: ${error.message}` }],
-        isError: true
-      }
+      result: { tools: TOOL_DEFINITIONS },
     });
+    return;
   }
-});
 
-// 💡 友情提示：绝不能用 console.log("Server started")，否则会作为第一行报文发给 Client 导致解析崩溃！
-console.error("✅ Raw MCP Server 已启动，正在监听 Stdio...");
+  if (method === "tools/call") {
+    const payload = (params ?? {}) as { name?: unknown; arguments?: unknown };
+    const toolName = typeof payload.name === "string" ? payload.name : "";
+    // 业务失败不返回 JSON-RPC error，而是 isError 结果（与 SDK 实现保持一致）
+    const result = await executeTool(context.apiUrl, toolName, payload.arguments);
+    reply({ jsonrpc: "2.0", id, result });
+    return;
+  }
+
+  // ---- 路由 4：未实现的方法 ----
+  reply({
+    jsonrpc: "2.0",
+    id,
+    error: {
+      code: JSON_RPC_ERRORS.METHOD_NOT_FOUND,
+      message: `Method not found: ${method}`,
+    },
+  });
+}
+
+/**
+ * 启动原生 stdio 服务：逐行读取报文并分发。
+ *
+ * @param context 运行时上下文（默认从命令行 / 环境变量解析地址）
+ */
+export function startRawServer(
+  context: RawServerContext = { apiUrl: readServerConfig().apiUrl },
+): void {
+  const reader = readline.createInterface({
+    input: process.stdin,
+    // 输出不交给 readline：我们自己往 stdout 写协议报文，避免它插入额外字符
+    output: undefined,
+    terminal: false,
+  });
+
+  reader.on("line", (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      return;
+    }
+
+    let request: JsonRpcRequest;
+    try {
+      request = JSON.parse(trimmed) as JsonRpcRequest;
+    } catch {
+      // 解析失败返回标准 -32700；此时无法知道请求 id，按规范填 null
+      sendError(null, JSON_RPC_ERRORS.PARSE_ERROR, "Parse error");
+      return;
+    }
+
+    // 不 await：允许客户端连续发送多条请求（stdio 是并发管道，不是串行 RPC）
+    void handleRequest(context, request).catch((error: unknown) => {
+      // handleRequest 内部已降级业务异常；走到这里说明是代码缺陷，写 stderr 留证据
+      process.stderr.write(
+        `❌ 处理报文失败: ${error instanceof Error ? error.message : String(error)}\n`,
+      );
+    });
+  });
+
+  process.stderr.write("✅ Raw MCP Server 已启动，正在监听 Stdio...\n");
+}
+
+/** 判断是否被直接执行（被 import 时不启动 stdin 监听）。 */
+const invokedDirectly =
+  process.argv[1] !== undefined &&
+  pathToFileURL(process.argv[1]).href === import.meta.url;
+
+if (invokedDirectly) {
+  startRawServer();
+}

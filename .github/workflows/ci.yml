@@ -2,9 +2,9 @@ name: MCP Quality Assurance CI
 
 on:
   push:
-    branches: [ "main" ]
+    branches: ["main"]
   pull_request:
-    branches: [ "main" ]
+    branches: ["main"]
 
 jobs:
   build-and-test:
@@ -12,32 +12,45 @@ jobs:
 
     strategy:
       matrix:
-        node-version: [20.x]
+        node-version: [20.x, 22.x]
 
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-    - name: Use Node.js ${{ matrix.node-version }}
-      uses: actions/setup-node@v4
-      with:
-        node-version: ${{ matrix.node-version }}
-        cache: 'npm'
+      - name: Use Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: "npm"
 
-    - name: Install dependencies
-      run: npm ci
+      - name: Install dependencies
+        run: npm ci
 
-    # 💡 跨平台兜底：解决 Mac 本地生成的依赖在 Linux CI 上找不到原生绑定的问题
-    - name: Rebuild native bindings for Linux
-      run: npm rebuild
+      # 跨平台兜底：解决本地生成的依赖在 Linux CI 上找不到原生绑定的问题
+      - name: Rebuild native bindings for Linux
+        run: npm rebuild
 
-    - name: Build TypeScript
-      run: npm run build
+      - name: Typecheck (tsc --noEmit)
+        run: npm run typecheck
 
-    # 💡 运行 L1 / L2 / L3 层测试矩阵 (Controller单测 + Service单测 + E2E集成测试)
-    - name: Run Full Test Matrix
-      run: npm test
+      - name: Build TypeScript
+        run: npm run build
 
-    # 💡 运行 L4 层独立门禁 (协议 Trace 状态机校验)
-    - name: Run Trace Protocol Validation
-      run: npm run test:trace
+      # L1/L2/L3 测试矩阵：Controller 单测 + Service 单测 + stdio/HTTP 端到端
+      - name: Run Full Test Matrix
+        run: npm test
+
+      # L4 门禁：协议 Trace 状态机校验（时序 / ID 配对 / 丢包 / 通知规范）
+      - name: Run Trace Protocol Validation
+        run: npm run test:trace
+
+      # 保留 trace 与构建产物，失败时可直接下载排查
+      - name: Upload traces
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: traces-node-${{ matrix.node-version }}
+          path: |
+            test/trace*.jsonl
+          if-no-files-found: ignore

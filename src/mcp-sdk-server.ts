@@ -1,93 +1,99 @@
 #!/usr/bin/env node
 /**
  * @file mcp-sdk-server.ts
- * @desc MCP Server 入口。负责 MCP 协议解析、路由分发、参数校验。
+ * @desc Controller 层（stdio 传输，基于官方 SDK）。
+ *
+ * 职责：只做 MCP 协议解析与路由分发，业务语义全部来自 `tool-registry`。
+ * 对应 Python 版 `src/server.py`（FastMCP + stdio）。
+ *
+ * 设计要点：
+ * 1. 使用**低层 `Server`** 而不是高层 `McpServer`：本项目的工具契约是手写 JSON Schema，
+ *    与 HTTP 端点、原生实现共用同一份 `TOOL_DEFINITIONS`，避免两套 Schema 各写一遍。
+ * 2. 配置在**启动时读取一次**（对应 Python 的模块级 `api_url`）：
+ *    这样运行期不会因为环境变量被篡改而悄悄切换写入地址。
+ * 3. 本文件**不加载 `.env`**（与 Python 版一致）：服务端配置必须由 MCP Host 或启动命令显式注入，
+ *    避免"仓库里的配置文件意外覆盖生产配置"。
+ * 4. 入口用 `invokedDirectly` 守卫：被测试 import 时只导出工厂函数，不启动 stdin 监听。
  */
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import dotenv from "dotenv";
-import { FlomoClient } from "./flomo.js";
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+  type CallToolResult,
+} from "@modelcontextprotocol/sdk/types.js";
+import { pathToFileURL } from "node:url";
 
-// 💡 关键配置 override: false：防止在测试环境被真实的 .env 文件覆盖掉测试桩
-dotenv.config({ override: false });
+import { readServerConfig, SERVER_NAME, SERVER_VERSION } from "./config.js";
+import { executeTool, TOOL_DEFINITIONS } from "./tool-registry.js";
 
-const apiUrl = process.argv.find(arg => arg.startsWith("--flomo_api_url="))?.split("=")[1] 
-  || process.env.FLOMO_API_URL || "";
+/** 服务端 capabilities 声明：只提供工具能力，不支持 resources / prompts。 */
+const SERVER_CAPABILITIES = { tools: {} } as const;
 
-export const server = new Server(
-  { name: "flomo-mcp", version: "0.1.0" },
-  { capabilities: { tools: {} } }
-);
+/**
+ * 创建一个已完成工具注册、但尚未连接传输层的 MCP Server 实例。
+ *
+ * @param apiUrl flomo 地址（未校验，工具调用时才校验）
+ * @returns 已注册 `tools/list` 与 `tools/call` 的 Server 实例
+ */
+export function createFlomoServer(apiUrl: string): Server {
+  const server = new Server(
+    { name: SERVER_NAME, version: SERVER_VERSION },
+    { capabilities: SERVER_CAPABILITIES },
+  );
 
-// ==========================================
-// 1. 注册工具列表 (ListTools)
-// ==========================================
-server.setRequestHandler(ListToolsRequestSchema, async () => ({
-  tools: [
-    { name: "write_note", description: "Write note", inputSchema: { type: "object", properties: { content: { type: "string" } }, required: ["content"] } },
-    { name: "search_note", description: "Search notes", inputSchema: { type: "object", properties: { keyword: { type: "string" } }, required: ["keyword"] } },
-    { name: "read_note", description: "Read note", inputSchema: { type: "object", properties: { id: { type: "number" } }, required: ["id"] } },
-    { name: "delete_note", description: "Delete note", inputSchema: { type: "object", properties: { id: { type: "number" } }, required: ["id"] } }
-  ]
-}));
+  // ---- 1. tools/list：把契约原样报给客户端 ----
+  // 直接返回共享常量：任何传输层拿到的工具清单都完全一致
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: TOOL_DEFINITIONS.map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      inputSchema: tool.inputSchema,
+    })),
+  }));
 
-// ==========================================
-// 2. 处理工具调用 (CallTool)
-// ==========================================
-server.setRequestHandler(CallToolRequestSchema, async (request: any) => {
-  const { name, arguments: toolArgs } = request.params;
+  // ---- 2. tools/call：交给统一执行入口 ----
+  // 注意：这里不做 try/catch —— `executeTool` 已经把业务异常降级成 isError 结果，
+  // 因此协议连接不会因为工具失败而断开（这是 MCP 让模型自我纠错的关键）。
+  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    const { name, arguments: args } = request.params;
+    const result = await executeTool(apiUrl, name, args);
+    // 结构上与 SDK 的 CallToolResult 一致，显式断言是为了让错误在编译期暴露
+    return result as CallToolResult;
+  });
 
-  // 💡 防呆校验：环境变量缺失直接抛错。这个 throw 会被单测捕获到。
-  if (!apiUrl) throw new Error("未配置 FLOMO_API_URL，请在项目根目录 .env 中填写");
+  return server;
+}
 
-  const flomo = new FlomoClient({ apiUrl });
-
-  try {
-    switch (name) {
-      case "write_note": {
-        const content = toolArgs?.content;
-        if (typeof content !== "string" || !content) throw new Error("Content is required");
-        
-        const res = await flomo.writeNote({ content });
-        return { content: [{ type: "text", text: `Write success: ${JSON.stringify(res)}` }] };
-      }
-      
-      case "search_note": {
-        const keyword = toolArgs?.keyword;
-        if (typeof keyword !== "string" || !keyword) throw new Error("Keyword is required");
-        
-        const searchRes = await flomo.searchNote({ keyword });
-        return { content: [{ type: "text", text: `Found ${searchRes.total} notes.` }] };
-      }
-      
-      case "read_note": {
-        const readId = Number(toolArgs?.id);
-        if (isNaN(readId)) throw new Error("ID must be a valid number");
-        
-        const note = await flomo.readNote({ id: readId });
-        return { content: [{ type: "text", text: `Note Details: ${JSON.stringify(note)}` }] };
-      }
-      
-      case "delete_note": {
-        const delId = Number(toolArgs?.id);
-        if (isNaN(delId)) throw new Error("ID must be a valid number");
-        
-        const delRes = await flomo.deleteNote({ id: delId });
-        return { content: [{ type: "text", text: delRes.message }] };
-      }
-      
-      default:
-        throw new Error(`Unknown tool: ${name}`);
-    }
-  } catch (error: any) {
-    // 💡 MCP 规范：捕获到的业务异常全部转成 isError: true，让大模型自我纠错，不断开协议连接
-    return { content: [{ type: "text", text: `Execution failed: ${error.message}` }], isError: true };
-  }
-});
-
-async function main() {
+/**
+ * 以 stdio 传输启动服务（阻塞直到 stdin 关闭）。
+ *
+ * @param apiUrl flomo 地址；默认从命令行 / 环境变量解析
+ * @returns 传输层关闭后 resolve
+ */
+export async function startStdioServer(
+  apiUrl: string = readServerConfig().apiUrl,
+): Promise<void> {
+  const server = createFlomoServer(apiUrl);
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }
-main().catch(console.error);
+
+/**
+ * 判断当前文件是否被 `node xxx.js` 直接执行（而不是被 import）。
+ *
+ * 没有这个守卫，测试 import 本模块时会立刻抢占 stdin，把测试进程挂住。
+ */
+const invokedDirectly =
+  process.argv[1] !== undefined &&
+  pathToFileURL(process.argv[1]).href === import.meta.url;
+
+if (invokedDirectly) {
+  startStdioServer().catch((error: unknown) => {
+    // 启动失败必须写 stderr：stdout 是协议通道，写任何东西都会污染 JSON-RPC
+    process.stderr.write(
+      `❌ MCP Server 启动失败: ${error instanceof Error ? error.message : String(error)}\n`,
+    );
+    process.exit(1);
+  });
+}

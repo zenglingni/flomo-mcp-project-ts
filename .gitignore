@@ -4,9 +4,11 @@ build/
 
 # 敏感信息
 .env
+.env.local
 
 # 测试生成物
 test/trace.jsonl
+test/trace-raw.jsonl
 coverage/
 
 # 系统文件
